@@ -1,0 +1,43 @@
+# FastAPI & Server
+fastapi
+uvicorn[standard]
+
+# Database - MongoDB
+motor
+beanie
+pymongo
+
+# Authentication
+python-jose[cryptography]
+passlib[bcrypt]
+bcrypt
+
+# Validation & Utils
+pydantic>=2.6.1
+pydantic-settings>=2.1.0
+python-multipart
+email-validator
+
+# AI & ML
+openai
+google-generativeai
+sentence-transformers
+PyPDF2
+Pillow
+
+# Email
+aiosmtplib
+
+# File handling
+python-magic-bin; sys_platform == 'win32'
+python-magic; sys_platform != 'win32'
+
+# Production Readiness & Fallbacks
+groq
+sentry-sdk
+locust
+celery
+redis
+
+uvicorn[standard]
+openpyxl
