@@ -1,5 +1,110 @@
 # 🎓 AI-Powered Answer Sheet Evaluation System
 
+## Quick Start (One Command)
+
+We added a ready‑to‑run **Windows batch script** that starts everything you need for development:
+
+```bat
+:: start-all.bat – run from the project root
+:: -------------------------------------------------
+:: 1️⃣ Start MongoDB & Redis (Docker)
+docker-compose up -d mongodb redis
+
+:: 2️⃣ Activate Python virtual environment and launch backend services
+cd backend
+..\\.venv\\Scripts\\Activate.ps1
+start powershell -NoExit -Command "python -m uvicorn app.main:app --reload"
+start powershell -NoExit -Command "python -m celery -A app.core.celery_app.celery worker --loglevel=info --pool=solo"
+cd ..
+
+:: 3️⃣ Launch the frontend UI (Vite)
+cd frontend
+npm run dev
+```
+
+Save this file as **`start-all.bat`** in the project root and simply double‑click it. It will:
+- Bring up Docker containers for MongoDB and Redis.
+- Activate the backend virtual environment, start the FastAPI server and Celery worker in separate PowerShell windows.
+- Launch the Vite dev server for the React UI.
+
+You can then open the UI at the displayed local URL (e.g., `http://localhost:3004`).
+
+---
+
+## Existing Scripts
+
+The `frontend/package.json` already contains a convenient shortcut:
+```json
+"scripts": {
+  "dev": "vite",
+  "start": "npm run dev",
+  "build": "vite build",
+  "preview": "vite preview"
+}
+```
+Run it with:
+```bash
+npm run start
+```
+
+---
+
+## Detailed Development Steps (if you prefer manual control)
+
+### 1️⃣ Databases (Docker)
+```powershell
+docker-compose up -d mongodb redis
+```
+
+### 2️⃣ Backend Setup
+```powershell
+cd backend
+# Activate virtual environment (adjust path if different)
+..\\.venv\\Scripts\\Activate.ps1
+# Clean & seed DB (optional)
+python scripts/clean_db.py
+python scripts/init_db.py
+# Run FastAPI server
+python -m uvicorn app.main:app --reload
+# In another terminal, start Celery worker (Windows needs --pool=solo)
+python -m celery -A app.core.celery_app.celery worker --loglevel=info --pool=solo
+```
+
+### 3️⃣ Frontend UI
+```powershell
+cd frontend
+npm install   # only first time
+npm run dev
+```
+
+---
+
+## 🎯 Default Accounts (after DB seed)
+- **Admin** – `admin@demo.edu` / `Admin@123`
+- **Teacher** – `teacher@demo.edu` / `Teacher@123`
+- **Student** – `student@demo.edu` / `Student@123`
+- **Parent** – `parent@demo.edu` / `Parent@123`
+
+---
+
+## 📦 Project Structure
+```
+AI-Eval-System/
+├─ backend/   # FastAPI, Celery, MongoDB models
+├─ frontend/  # React + Vite UI
+├─ docker-compose.yml  # MongoDB & Redis containers
+├─ start-all.bat  # One‑click dev start (Windows)
+└─ README.md   # (this file)
+```
+
+---
+
+## 📜 License
+MIT – see `LICENSE`.
+
+*Built with ❤️ by the AI Evaluation Team*
+
+
 ![Version](https://img.shields.io/badge/version-1.2.0-blue.svg)
 ![Build](https://img.shields.io/badge/build-passing-success.svg)
 ![AI](https://img.shields.io/badge/AI-Gemini%202.5%20Flash-orange.svg)

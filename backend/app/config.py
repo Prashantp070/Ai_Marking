@@ -48,7 +48,9 @@ class Settings(BaseSettings):
     ALLOWED_EXTENSIONS: list[str] = [".pdf", ".jpg", ".jpeg", ".png", ".zip"]
 
     # AI Settings
-    OPENAI_API_KEY: str = ""
+    OPENROUTER_API_KEY: str = ""
+    CEREBRAS_API_KEY: str = ""
+    NVIDIA_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     GROQ_API_KEY: str = ""
     AI_PROVIDER: str = "gemini"  # gemini or openai
@@ -77,7 +79,7 @@ class Settings(BaseSettings):
     SENTRY_DSN: str = ""
 
     class Config:
-        env_file = ".env"
+        env_file = "../.env"
         case_sensitive = True
 
 

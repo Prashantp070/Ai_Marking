@@ -37,13 +37,14 @@ interface Question {
 interface QuestionPaper {
   id: string
   subject: string
+  class_name?: string
   exam_name: string
   total_marks: number
   questions: Question[]
 }
 
 export default function QuestionPaperDetail() {
-  const { id } = useParams()
+  const { paperId: id } = useParams()
   const [paper, setPaper] = useState<QuestionPaper | null>(null)
   const [loading, setLoading] = useState(true)
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
@@ -210,10 +211,21 @@ export default function QuestionPaperDetail() {
     }
   }
 
-  if (loading || !paper) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 size={40} className="animate-spin text-foreground-500" />
+      </div>
+    )
+  }
+
+  if (!paper) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 text-foreground-muted space-y-4">
+        <AlertCircle size={48} className="text-red-400/80" />
+        <p className="text-lg font-medium">Failed to load question paper.</p>
+        <p className="text-sm">It may have been deleted, or there was a network error.</p>
+        <Link to="/teacher/question-papers" className="btn-primary mt-4">Go Back</Link>
       </div>
     )
   }
@@ -226,7 +238,10 @@ export default function QuestionPaperDetail() {
           <ChevronLeft size={24} />
         </Link>
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">{paper.exam_name}</h1>
+          <h1 className="font-display text-2xl font-bold text-white flex items-center gap-3">
+            {paper.exam_name}
+            {paper.class_name && <span className="text-xs bg-primary/20 text-primary-300 px-2 py-1 rounded-full font-medium">{paper.class_name}</span>}
+          </h1>
           <p className="text-foreground-muted text-sm font-medium">{paper.subject} • {paper.total_marks} marks</p>
         </div>
       </div>

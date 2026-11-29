@@ -55,20 +55,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('token', accessToken)
       localStorage.setItem('user', JSON.stringify(userData))
       api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
-    } catch (err) {
-      console.warn('Backend login failed, executing local mock login fallback:', err)
-      const mockUser = {
-        id: 99,
-        name: role === 'admin' ? 'Admin Controller' : 'Dr. Clara Oswald',
-        email: email,
-        role: role
-      }
-      const mockToken = 'mock-session-token-xyz-987'
-      setToken(mockToken)
-      setUser(mockUser)
-      localStorage.setItem('token', mockToken)
-      localStorage.setItem('user', JSON.stringify(mockUser))
-      api.defaults.headers.common['Authorization'] = `Bearer ${mockToken}`
+    } catch (err: any) {
+      // Propagate the error so the UI can show it
+      throw err;
     }
   }
 

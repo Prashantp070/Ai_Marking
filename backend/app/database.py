@@ -42,7 +42,8 @@ client: AsyncIOMotorClient | None = None
 async def init_db():
     """Initialize MongoDB connection and Beanie document models."""
     global client
-    client = AsyncIOMotorClient(settings.MONGODB_URL, maxPoolSize=50)
+    if client is None:
+        client = AsyncIOMotorClient(settings.MONGODB_URL, maxPoolSize=50)
     await init_beanie(
         database=client[settings.MONGODB_DB_NAME],
         document_models=[

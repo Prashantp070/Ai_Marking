@@ -18,6 +18,7 @@ from .student import Student
 from .demo_request import DemoRequest
 from .classroom import Classroom
 from .announcement import Announcement
+from .enrollment import ClassStudentEnrollment, TeacherClassAssignment
 
 __all__ = [
     "User",
@@ -43,4 +44,7 @@ __all__ = [
     "DemoRequest",
     "Classroom",
     "Announcement",
+    "TermResult",
+    "ClassStudentEnrollment",
+    "TeacherClassAssignment",
 ]

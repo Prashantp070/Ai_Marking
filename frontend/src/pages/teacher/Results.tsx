@@ -25,6 +25,7 @@ interface QuestionPaper {
   id: string
   subject: string
   exam_name: string
+  class_name?: string
   total_marks: number
 }
 
@@ -63,6 +64,7 @@ export default function Results() {
   const [sheet, setSheet] = useState<EvaluationResult | null>(null)
   const [sheets, setSheets] = useState<EvaluationResult[]>([])
   const [regradeStrictness, setRegradeStrictness] = useState('medium')
+  const [publishing, setPublishing] = useState(false)
   const [regrading, setRegrading] = useState(false)
   
   const [loading, setLoading] = useState(true)
@@ -190,6 +192,26 @@ export default function Results() {
       alert(err.response?.data?.detail || 'Failed to update marks')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handlePublishResults = async () => {
+    if (!selectedPaper) return
+    const confirmPublish = window.confirm("Are you sure you want to publish these results? They will become immediately visible to students and parents.")
+    if (!confirmPublish) return
+
+    setPublishing(true)
+    try {
+      await api.post(`/api/teacher/results/${selectedPaper}/publish`)
+      // Refresh the list to reflect updated publication status
+      if (selectedPaper) {
+        loadAllSheets(selectedPaper)
+      }
+      alert("Results published successfully!")
+    } catch (err: any) {
+      alert("Failed to publish results: " + (err.response?.data?.detail || err.message))
+    } finally {
+      setPublishing(false)
     }
   }
 
@@ -544,7 +566,7 @@ export default function Results() {
             <option value="">-- Choose Blueprint --</option>
             {papers.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.exam_name} ({p.subject})
+                {p.exam_name} ({p.subject}){p.class_name ? ` - ${p.class_name}` : ''}
               </option>
             ))}
           </select>
@@ -566,25 +588,16 @@ export default function Results() {
 
         {selectedPaper && (
           <GlassCard className="border border-white/[0.06] bg-brand-surface/40 p-4 rounded-xl flex flex-col justify-between">
-            <div>
-              <label className="block text-[10px] font-semibold text-sand-500 uppercase tracking-wider mb-2">Batch Regrade Strictness</label>
-              <div className="flex gap-2">
-                <select
-                  value={regradeStrictness}
-                  onChange={(e) => setRegradeStrictness(e.target.value)}
-                  className="input-field text-xs w-full"
-                >
-                  <option value="strict">Strict</option>
-                  <option value="medium">Medium</option>
-                  <option value="lenient">Lenient</option>
-                </select>
+            <div className="flex flex-col gap-4">
+              <div>
+                <label className="block text-[10px] font-semibold text-sand-500 uppercase tracking-wider mb-2">Publish Results to Portal</label>
                 <button
-                  onClick={handleRegradeBatch}
-                  disabled={regrading}
-                  className="px-4 py-2 bg-primary hover:bg-primary-dark disabled:bg-card text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap"
+                  onClick={handlePublishResults}
+                  disabled={publishing}
+                  className="w-full px-4 py-2 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
                 >
-                  {regrading && <Loader2 size={12} className="animate-spin" />}
-                  Regrade
+                  {publishing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                  Publish All Results
                 </button>
               </div>
             </div>

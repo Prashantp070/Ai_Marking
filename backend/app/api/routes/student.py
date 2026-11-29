@@ -3,7 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from bson import ObjectId
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List, Optional, Dict
 
 from app.core.security import require_role
 from app.models.student import Student
@@ -38,7 +38,10 @@ async def get_my_exams(current_user: dict = Depends(require_role(["student"]))):
     if not student:
         raise HTTPException(status_code=404, detail="Student profile not found")
     
-    evaluations = await EvaluationResult.find({"student_id": student.student_id}).to_list()
+    evaluations = await EvaluationResult.find({
+        "student_id": student.student_id,
+        "publication_status": "published"
+    }).to_list()
     
     results = []
     for ev in evaluations:
@@ -77,7 +80,8 @@ async def get_my_exam_detail(exam_id: str, current_user: dict = Depends(require_
         
     ev = await EvaluationResult.find_one({
         "paper_id": ObjectId(exam_id),
-        "student_id": student.student_id
+        "student_id": student.student_id,
+        "publication_status": "published"
     })
     if not ev:
         raise HTTPException(status_code=404, detail="Evaluation results not found")
@@ -168,7 +172,10 @@ async def get_my_trend(current_user: dict = Depends(require_role(["student"]))):
     if not student:
         raise HTTPException(status_code=404, detail="Student profile not found")
         
-    evaluations = await EvaluationResult.find({"student_id": student.student_id}).to_list()
+    evaluations = await EvaluationResult.find({
+        "student_id": student.student_id,
+        "publication_status": "published"
+    }).to_list()
     evaluations.sort(key=lambda x: x.created_at)
     
     trend = []

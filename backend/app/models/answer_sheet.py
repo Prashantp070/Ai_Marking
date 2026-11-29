@@ -9,6 +9,10 @@ class AnswerSheet(Document):
     question_paper_id: Any  # ObjectId reference to QuestionPaper
     teacher_id: Any  # ObjectId reference to Teacher
     student_name: str
+    student_id: Optional[str] = None  # Matched Student ID
+    class_id: Optional[str] = None
+    subject_id: Optional[str] = None
+    publication_status: str = "draft"  # draft, published
     student_roll: Optional[str] = None
     file_path: str
     total_marks: Optional[float] = None

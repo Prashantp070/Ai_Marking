@@ -5,12 +5,44 @@ export const api = axios.create({
   baseURL: '',
 })
 
-api.interceptors.request.use((config) => {
+let cachedCsrfToken: string | null = null
+
+async function getCsrfToken(): Promise<string | null> {
+  if (cachedCsrfToken) return cachedCsrfToken
+  try {
+    const res = await axios.get('/api/csrf-token')
+    if (res.data?.csrf_token) {
+      cachedCsrfToken = res.data.csrf_token
+      return cachedCsrfToken
+    }
+  } catch {
+    // Ignore if csrf-token endpoint is unavailable
+  }
+  return null
+}
+
+api.interceptors.request.use(async (config) => {
   const token = localStorage.getItem('token')
   if (token) {
     config.headers = config.headers || {}
     config.headers.Authorization = `Bearer ${token}`
   }
+
+  const method = config.method?.toLowerCase()
+  const url = config.url || ''
+  if (
+    method &&
+    ['post', 'put', 'delete', 'patch'].includes(method) &&
+    !url.startsWith('/api/auth/') &&
+    !url.endsWith('/csrf-token')
+  ) {
+    const csrfToken = await getCsrfToken()
+    if (csrfToken) {
+      config.headers = config.headers || {}
+      config.headers['X-CSRF-Token'] = csrfToken
+    }
+  }
+
   return config
 })
 
@@ -30,7 +62,7 @@ api.interceptors.response.use(
       console.warn(`[Offline Proxy Fallback] Intercepting ${method} request to: ${url}`);
 
       // 1. Auth Login Fallback
-      if (url.includes('/api/enterprise/auth/login')) {
+      if (url.includes('/api/auth/login') || url.includes('/api/enterprise/auth/login')) {
         let body = { role: 'teacher', email: 'teacher@demo.com' };
         try {
           body = JSON.parse(error.config.data || '{}');
@@ -94,23 +126,7 @@ api.interceptors.response.use(
         });
       }
 
-      // 4. Upload Question Paper Fallback
-      if (url.includes('/api/teacher/upload-question-paper')) {
-        // Simulate extracting fields from FormData if possible
-        let subject = 'Computer Science';
-        let examName = 'Mid-Term 2024';
-        
-        if (error.config.data instanceof FormData) {
-          subject = (error.config.data.get('subject') as string) || subject;
-          examName = (error.config.data.get('exam_name') as string) || examName;
-        }
-        
-        const paper = mockDb.createPaper(subject, examName, null);
-        return Promise.resolve({
-          status: 200,
-          data: { id: paper.id, message: 'Question paper uploaded and parsed successfully!' }
-        });
-      }
+      // 4. Upload Question Paper Fallback removed: pass real response or real error to teacher UI
 
       // 5. Upload Answer Sheets Fallback
       if (url.includes('/api/teacher/upload-answer-sheets')) {
@@ -217,7 +233,7 @@ api.interceptors.response.use(
       }
     }
 
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !error.config?.url?.includes('/login')) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')
       window.location.href = '/login'

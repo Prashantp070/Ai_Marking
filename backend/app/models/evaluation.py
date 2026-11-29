@@ -18,6 +18,9 @@ class EvaluationSettings(Document):
 class EvaluationResult(Document):
     student_name: str
     student_id: Optional[str] = None
+    class_id: Optional[str] = None
+    subject_id: Optional[str] = None
+    publication_status: str = "draft"  # draft, published
     student_roll: Optional[str] = None
     paper_id: Any  # ObjectId reference to QuestionPaper
     exam_id: Optional[str] = None  # String copy/alias of paper_id

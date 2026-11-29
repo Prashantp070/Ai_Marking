@@ -106,6 +106,7 @@ class MockDatabase {
       {
         id: 'paper-1',
         subject: 'Computer Science',
+        class_name: 'Class 10 A',
         exam_name: 'Mid-Term Exam 2024',
         created_at: new Date(Date.now() - 5 * 24 * 3600000).toISOString(),
         total_marks: 30,
@@ -133,6 +134,7 @@ class MockDatabase {
       {
         id: 'paper-2',
         subject: 'Artificial Intelligence',
+        class_name: 'Class 12 B',
         exam_name: 'Final Assessment 2025',
         created_at: new Date(Date.now() - 2 * 24 * 3600000).toISOString(),
         total_marks: 20,

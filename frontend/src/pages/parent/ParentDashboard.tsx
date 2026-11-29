@@ -1,15 +1,10 @@
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
 import { api } from '../../services/api'
 import GlassCard from '../../components/ui/GlassCard'
 import { 
-  GraduationCap, 
   BookOpen, 
-  Calendar, 
   Clock, 
   Award, 
-  TrendingUp, 
-  CheckCircle, 
   AlertCircle,
   Loader2
 } from 'lucide-react'
@@ -70,15 +65,21 @@ export default function ParentDashboard() {
     }
   }
 
-  useEffect(() => {
-    loadProgress()
-  }, [])
+  const [selectedChildId, setSelectedChildId] = useState<string | null>(null)
 
-  const loadProgress = async () => {
+  useEffect(() => {
+    loadProgress(selectedChildId)
+  }, [selectedChildId])
+
+  const loadProgress = async (studentId?: string | null) => {
     try {
       setLoading(true)
-      const res = await api.get('/api/parent/student-progress')
+      const url = studentId ? `/api/parent/student-progress?student_id=${studentId}` : '/api/parent/student-progress'
+      const res = await api.get(url)
       setData(res.data)
+      if (!selectedChildId && res.data.student_id) {
+        setSelectedChildId(res.data.student_id)
+      }
       setDigestDay(res.data.digest_day_of_week || 'Sunday')
       setWarningThreshold(res.data.warning_threshold || 50)
     } catch (err: any) {
@@ -164,7 +165,7 @@ export default function ParentDashboard() {
         )}
 
         <div className="pt-3 border-t border-white/[0.04]">
-          <button onClick={loadProgress} className="text-[10px] text-foreground-muted hover:underline">Retry Connection check</button>
+          <button onClick={() => loadProgress(selectedChildId)} className="text-[10px] text-foreground-muted hover:underline">Retry Connection check</button>
         </div>
       </div>
     )
@@ -177,9 +178,26 @@ export default function ParentDashboard() {
           <h1 className="font-semibold text-2xl md:text-3xl bg-gradient-to-r from-indigo-400 to-teal-400 bg-clip-text text-transparent">
             Parent Oversight Portal
           </h1>
-          <p className="text-xs text-foreground-muted mt-1">
-            Tracking academic results, sessional metrics, and coursework for <span className="text-indigo-400 font-bold">{data.student_name}</span>.
-          </p>
+          <div className="flex items-center gap-3 mt-2">
+            <span className="text-xs text-foreground-muted">
+              Viewing profile for
+            </span>
+            {data.linked_children && data.linked_children.length > 1 ? (
+              <select
+                value={selectedChildId || ''}
+                onChange={(e) => setSelectedChildId(e.target.value)}
+                className="bg-[#111827] border border-indigo-500/30 rounded-lg px-2 py-1 text-sm text-indigo-300 font-bold outline-none"
+              >
+                {data.linked_children.map((child: any) => (
+                  <option key={child.student_id} value={child.student_id}>
+                    {child.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-indigo-400 font-bold text-sm">{data.student_name}</span>
+            )}
+          </div>
         </div>
 
         <div className="flex gap-4 text-xs bg-white/[0.02] border border-white/[0.04] p-3 rounded-2xl">

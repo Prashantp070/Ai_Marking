@@ -15,6 +15,7 @@ class Batch(Document):
     processed_count: int = 0
     in_progress_count: int = 0
     failed_count: int = 0
+    ocr_completed_count: int = 0
     current_step: str = "queued"  # queued, ocr, evaluation, plagiarism, completed, failed
     estimated_completion_time: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)

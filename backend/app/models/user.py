@@ -11,7 +11,7 @@ class User(Document):
     email: Indexed(str, unique=True)
     password: str
     role: str  # admin, teacher, student, parent
-    linked_student_id: Optional[str] = None  # student_id linked to this parent
+    linked_student_ids: list[str] = Field(default_factory=list)  # student_ids linked to this parent
     institution_id: Optional[str] = None
     department_id: Optional[str] = None
     subject_ids: list[str] = Field(default_factory=list)

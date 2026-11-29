@@ -1,4 +1,4 @@
-"""FastAPI application entry point."""
+"""FastAPI application entry point. (Restarted Class Name update)"""
 import logging
 from contextlib import asynccontextmanager
 
@@ -29,6 +29,9 @@ from .database import init_db
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+# Ensure the base upload directory exists at startup
+from pathlib import Path
+Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
 
 # Initialize Sentry SDK
 if settings.SENTRY_DSN:
@@ -78,7 +81,7 @@ app = FastAPI(
 # Parse allowed origins list from comma-separated env string
 allowed_origins_list = [orig.strip() for orig in settings.ALLOWED_ORIGINS.split(",") if orig.strip()]
 # Include standard localhost references for developer convenience
-allowed_origins_list += ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
+allowed_origins_list += ["http://localhost:3000", "http://localhost:5173", "http://localhost:3002", "http://127.0.0.1:3000", "http://127.0.0.1:5173", "http://127.0.0.1:3002"]
 
 from fastapi import Request
 import time
@@ -290,16 +293,18 @@ async def health():
     Pings MongoDB and Redis to verify active connectivity.
     """
     import redis.asyncio as aioredis
-    from beanie import get_motor_client
+    from .database import client
 
     mongo_ok = False
     redis_ok = False
 
     # 1. Ping MongoDB
     try:
-        client = get_motor_client()
-        await client.admin.command('ping')
-        mongo_ok = True
+        if client:
+            await client.admin.command('ping')
+            mongo_ok = True
+        else:
+            logger.error("Health check: MongoDB client is None")
     except Exception as e:
         logger.error(f"Health check: MongoDB connection failed: {e}")
 

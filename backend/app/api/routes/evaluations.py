@@ -95,7 +95,7 @@ async def get_batch_progress(batch_id: str, user: dict = Depends(require_role(["
         raise HTTPException(status_code=404, detail="Batch job not found")
 
     total = batch.total_count
-    processed = batch.processed_count + batch.failed_count
+    processed = batch.processed_count + batch.failed_count + batch.ocr_completed_count
     progress_percentage = int((processed / total) * 100.0) if total > 0 else 0
 
     return {

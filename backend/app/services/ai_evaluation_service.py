@@ -88,7 +88,8 @@ class AIEvaluationService:
         max_marks: float,
         grading_mode: str = "medium",
         reference_notes_text: str = None,
-        acceptable_variations: List[str] = None
+        acceptable_variations: List[str] = None,
+        question_text: str = "",
     ) -> Tuple[float, float, str, List[str], Dict[str, Any]]:
         """
         Evaluate a single student answer against a reference answer.
@@ -164,28 +165,52 @@ class AIEvaluationService:
 
         marks_obtained = max(0.0, min(float(max_marks), marks_obtained))
 
-        # 4. AI Feedback Generation via abstract AIProviderService
+        # 4. Conceptual AI Grading & Feedback (rewards correct answers even with different wording)
         feedback = ""
         suggestions = []
         provider_used = "local_fallback"
+        ai_graded = False
 
         try:
             from .ai_provider_service import AIProviderService
-            fb, sug, provider = await AIProviderService.generate_feedback_with_fallback(
+            ai_score, ai_fb, ai_sug, ai_provider = await AIProviderService.grade_and_feedback_with_ai(
+                question_text=question_text,
                 student_answer=student_answer,
                 reference_answer=reference_answer,
                 max_marks=max_marks,
-                marks_obtained=marks_obtained,
                 mode=mode,
                 reference_notes_text=reference_notes_text,
-                acceptable_variations=acceptable_variations
+                acceptable_variations=acceptable_variations,
             )
-            if fb:
-                feedback = fb
-                suggestions = sug or []
-                provider_used = provider
+            if ai_score is not None:
+                marks_obtained = ai_score
+                feedback = ai_fb or ""
+                suggestions = ai_sug or []
+                provider_used = ai_provider or "gemini"
+                ai_graded = True
+                if max_marks > 0:
+                    hybrid_score = max(hybrid_score, min(1.0, marks_obtained / float(max_marks)))
         except Exception as e:
-            logger.error(f"Error calling AIProviderService: {e}")
+            logger.error(f"Error calling AI conceptual grader: {e}")
+
+        if not ai_graded:
+            try:
+                from .ai_provider_service import AIProviderService
+                fb, sug, provider = await AIProviderService.generate_feedback_with_fallback(
+                    student_answer=student_answer,
+                    reference_answer=reference_answer,
+                    max_marks=max_marks,
+                    marks_obtained=marks_obtained,
+                    mode=mode,
+                    reference_notes_text=reference_notes_text,
+                    acceptable_variations=acceptable_variations
+                )
+                if fb:
+                    feedback = fb
+                    suggestions = sug or []
+                    provider_used = provider
+            except Exception as e:
+                logger.error(f"Error calling AIProviderService: {e}")
 
         # Fallback if AI providers failed, timed out, or are not configured
         if not feedback:

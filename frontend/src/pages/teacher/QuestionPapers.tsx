@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { api } from '../../services/api'
@@ -20,6 +21,7 @@ interface QuestionPaper {
   id: string
   subject: string
   exam_name: string
+  class_name: string
   created_at: string
 }
 
@@ -31,6 +33,7 @@ export default function QuestionPapers() {
   const [form, setForm] = useState({
     subject: '',
     exam_name: '',
+    class_name: '',
   })
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -137,6 +140,7 @@ export default function QuestionPapers() {
       const fd = new FormData()
       fd.append('subject', form.subject)
       fd.append('exam_name', form.exam_name)
+      fd.append('class_name', form.class_name)
       fd.append('file', file)
       
       await api.post('/api/teacher/upload-question-paper', fd)
@@ -147,7 +151,7 @@ export default function QuestionPapers() {
       
       setTimeout(() => {
         setShowModal(false)
-        setForm({ subject: '', exam_name: '' })
+        setForm({ subject: '', exam_name: '', class_name: '' })
         setFile(null)
         setUploading(false)
         loadPapers()
@@ -207,8 +211,9 @@ export default function QuestionPapers() {
                       <FileText size={22} />
                     </div>
                     <div>
-                      <h3 className="font-semibold text-white group-hover:text-foreground-300 transition duration-300 text-sm md:text-base">
+                      <h3 className="font-semibold text-white group-hover:text-foreground-300 transition duration-300 text-sm md:text-base flex items-center gap-2">
                         {p.exam_name}
+                        {p.class_name && <span className="text-[10px] bg-primary/20 text-primary-300 px-2 py-0.5 rounded-full">{p.class_name}</span>}
                       </h3>
                       <p className="text-sand-400 text-xs mt-1 font-medium">
                         {p.subject} • Created {new Date(p.created_at).toLocaleDateString()}
@@ -263,27 +268,29 @@ export default function QuestionPapers() {
       )}
 
       {/* CREATE BLUEPRINT MODAL */}
-      <AnimatePresence>
-        {showModal && (
-          <div className="modal-backdrop bg-black/80 backdrop-blur-md">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="card w-full max-w-lg bg-[#1B2430] border border-white/[0.1] shadow-2xl relative p-8"
-            >
-              <button
-                onClick={() => !uploading && setShowModal(false)}
-                className="absolute top-4 right-4 p-1.5 rounded-lg text-sand-500 hover:text-white hover:bg-white/[0.05] transition"
-                data-cursor="hover"
-              >
-                <X size={18} />
-              </button>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {showModal && (
+              <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md overflow-y-auto flex items-center justify-center p-4 pt-10 pb-8">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: 15 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: 15 }}
+                  className="card w-full max-w-lg bg-[#1B2430] border border-white/[0.1] shadow-2xl relative p-6 my-auto max-h-[90vh] overflow-y-auto"
+                >
+                  <button
+                    onClick={() => !uploading && setShowModal(false)}
+                    className="absolute top-4 right-4 p-1.5 rounded-lg text-sand-500 hover:text-white hover:bg-white/[0.05] transition"
+                    data-cursor="hover"
+                  >
+                    <X size={18} />
+                  </button>
 
-              <h3 className="font-semibold text-lg text-white mb-1">Create Question Blueprint</h3>
-              <p className="text-xs text-sand-400 mb-6">AI will extract questions and generate standard reference keys.</p>
-              
-              <form onSubmit={createPaper} className="space-y-5">
+                  <h3 className="font-semibold text-lg text-white mb-1">Create Question Blueprint</h3>
+                  <p className="text-xs text-sand-400 mb-4">AI will extract questions and generate standard reference keys.</p>
+                  
+                  <form onSubmit={createPaper} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Subject Name</label>
                   <input
@@ -291,6 +298,17 @@ export default function QuestionPapers() {
                     value={form.subject}
                     onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
                     placeholder="e.g. Theoretical Computer Science"
+                    required
+                    disabled={uploading}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Class / Grade</label>
+                  <input
+                    className="input-field text-sm"
+                    value={form.class_name}
+                    onChange={(e) => setForm((f) => ({ ...f, class_name: e.target.value }))}
+                    placeholder="e.g. Class 10 A"
                     required
                     disabled={uploading}
                   />
@@ -316,7 +334,7 @@ export default function QuestionPapers() {
                     onDragOver={handleDrag}
                     onDragLeave={handleDrag}
                     onDrop={handleDrop}
-                    className={`flex flex-col items-center justify-center w-full h-40 border border-dashed rounded-xl cursor-pointer transition-all duration-300 relative ${
+                    className={`flex flex-col items-center justify-center w-full h-32 border border-dashed rounded-xl cursor-pointer transition-all duration-300 relative ${
                       dragActive ? 'border-primary bg-primary-dark/10' : 'border-white/[0.1] bg-[#111827]/40 hover:bg-[#111827]/80'
                     }`}
                   >
@@ -413,7 +431,9 @@ export default function QuestionPapers() {
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+          document.body
+        )}
     </div>
   )
 }

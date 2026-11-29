@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, B
 from pydantic import BaseModel
 from pathlib import Path
 import logging
+logger = logging.getLogger(__name__)
 import hashlib
 from typing import List, Dict, Any, Optional
 
@@ -26,6 +27,7 @@ from app.models.grace_policy import GracePolicy
 from app.models.audit_log import AuditLog
 from app.models.peer_evaluation import PeerEvaluation
 from app.models.exam_blueprint import ExamBlueprint
+from app.models.batch import Batch
 from app.services.ai_evaluation_service import AIEvaluationService, calculate_grade
 from app.core.security import require_role
 from app.config import get_settings
@@ -85,11 +87,13 @@ async def get_dashboard(user: dict = Depends(require_role(["teacher"]))):
 async def upload_question_paper(
     subject: str = Form(...),
     exam_name: str = Form(...),
+    class_name: str = Form(...),
     file: UploadFile = File(...),
     user: dict = Depends(require_role(["teacher"])),
 ):
     """Upload Question Paper PDF, extract questions and generate reference answers via AI."""
     teacher = await get_teacher(user["sub"])
+    logger.info(f"UPLOAD ATTEMPT: subject={subject}, exam_name={exam_name}, class={class_name}, filename={file.filename}")
 
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -114,8 +118,10 @@ async def upload_question_paper(
         qp = QuestionPaper(
             created_by=teacher.id,
             subject=subject,
+            class_name=class_name,
             exam_name=exam_name,
             pdf_path=file_path,
+            extracted_text=raw_text,
         )
         await qp.insert()
 
@@ -124,7 +130,11 @@ async def upload_question_paper(
             q_marks = float(q_data.get("marks", 0.0))
             
             # 4. Generate Reference Answer
-            ref_ans = await generate_reference_answer(q_text)
+            try:
+                ref_ans = await generate_reference_answer(q_text)
+            except Exception as ref_err:
+                logger.warning(f"Failed to generate AI reference answer for '{q_text[:30]}': {ref_err}")
+                ref_ans = f"Standard comprehensive answer required for: {q_text}"
             
             q = Question(
                 paper_id=qp.id,
@@ -134,13 +144,28 @@ async def upload_question_paper(
             )
             await q.insert()
 
-        return {"id": str(qp.id), "message": "Question paper uploaded and parsed successfully!"}
+        return {"id": str(qp.id), "message": "Question paper uploaded and parsed successfully!", "extracted_text": raw_text}
     except ValueError as e:
         logging.error(f"Value Error during parsing: {e}")
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logging.error(f"Failed to process question paper: {e}")
         raise HTTPException(status_code=500, detail="An error occurred processing the file.")
+
+@router.post("/results/{paper_id}/publish")
+async def publish_evaluation_results(paper_id: str, user: dict = Depends(require_role(["teacher"]))):
+    """Publish evaluation results for a given paper to make them visible to students and parents."""
+    teacher = await get_teacher(user["sub"])
+    qp = await QuestionPaper.find_one(QuestionPaper.id == ObjectId(paper_id), QuestionPaper.created_by == teacher.id)
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found")
+        
+    evaluations = await EvaluationResult.find(EvaluationResult.paper_id == qp.id).to_list()
+    for ev in evaluations:
+        ev.publication_status = "published"
+        await ev.save()
+        
+    return {"message": f"Published {len(evaluations)} results successfully."}
 
 @router.get("/question-papers")
 async def list_question_papers(user: dict = Depends(require_role(["teacher"]))):
@@ -200,6 +225,7 @@ async def delete_question_paper(paper_id: str, user: dict = Depends(require_role
 @router.post("/upload-answer-sheets")
 async def upload_answer_sheets(
     question_paper_id: str = Form(...),
+    mappings: str = Form(None),  # JSON string mapping filename -> student_id
     files: list[UploadFile] = File(...),
     user: dict = Depends(require_role(["teacher"])),
 ):
@@ -212,6 +238,16 @@ async def upload_answer_sheets(
     questions = await Question.find(Question.paper_id == qp.id).to_list()
     if not questions:
         raise HTTPException(status_code=400, detail="No questions exist for this paper to evaluate against.")
+        
+    total_paper_marks = sum(q.marks for q in questions)
+
+    import json
+    parsed_mappings = {}
+    if mappings:
+        try:
+            parsed_mappings = json.loads(mappings)
+        except:
+            pass
 
     results_out = []
     
@@ -225,7 +261,15 @@ async def upload_answer_sheets(
             continue
             
         path, _ = await save_upload_file(file, "answer_sheets", f"{teacher.id}/{question_paper_id}")
+        
+        student_id = parsed_mappings.get(file.filename)
         student_name = get_student_name_from_filename(file.filename)
+        
+        # If we have a student_id from mapping, try to get actual name
+        if student_id:
+            student_doc = await Student.find_one({"student_id": student_id})
+            if student_doc:
+                student_name = student_doc.name
         
         # Extract student text
         raw_text = await extract_text_from_file_async(path)
@@ -245,7 +289,7 @@ async def upload_answer_sheets(
             # Try to map to regex parsed Q1, Q2, etc. (fallback to empty if not found)
             s_ans = parsed_answers.get(q_idx_str, "") 
             
-            sim, q_mark = evaluate_answer(s_ans, q.reference_answer or "", q.marks)
+            sim, q_mark, _, _ = evaluate_answer(s_ans, q.reference_answer or "", q.marks)
             
             # Map by Q id for DB storage
             q_id_str = str(q.id)
@@ -259,16 +303,27 @@ async def upload_answer_sheets(
         # Cleanup regex mapped keys to avoid duplicate DB keys
         filtered_answers = {str(q.id): parsed_answers.get(str(q.id), "") for q in questions}
 
-        evaluation = EvaluationResult(
+        percentage = (total_obtained / total_paper_marks) * 100.0 if total_paper_marks > 0 else 0.0
+        grade = calculate_grade(percentage)
+
+        eval_result = EvaluationResult(
             student_name=student_name,
+            student_id=student_id,
+            class_id=qp.class_name,
+            subject_id=qp.subject,
             paper_id=qp.id,
+            exam_id=str(qp.id),
             answers=filtered_answers,
             similarity_scores=sim_scores,
             marks=marks_obtained,
-            total_marks=total_obtained
+            obtained_marks=total_obtained,
+            total_marks=total_paper_marks,
+            percentage=percentage,
+            grade=grade,
+            status="completed"
         )
-        await evaluation.insert()
-        results_out.append({"student_name": student_name, "total_marks": total_obtained, "eval_id": str(evaluation.id)})
+        await eval_result.insert()
+        results_out.append({"student_name": student_name, "total_marks": total_obtained, "eval_id": str(eval_result.id)})
 
     return {"uploaded": len(results_out), "results": results_out}
 
@@ -279,7 +334,7 @@ async def get_evaluation_reports(
     user: dict = Depends(require_role(["teacher"]))
 ):
     """Get all evaluation results for a specific paper, filterable by confidence level."""
-    teacher = await get_teacher(user["sub"]) # to check auth
+    teacher = await get_teacher(user["sub"])
     
     query = {"paper_id": ObjectId(paper_id)}
     if confidence_level:
@@ -456,7 +511,9 @@ async def update_question(
     await AuditLog(
         action="edit_question",
         user_id=str(user["sub"]),
-        details=f"Updated Question {question_id} settings.",
+        resource_type="question",
+        resource_id=str(question_id),
+        after_state={"details": f"Updated Question {question_id} settings."},
     ).insert()
 
     try:
@@ -684,11 +741,19 @@ async def regrade_batch(
     user: dict = Depends(require_role(["teacher"]))
 ):
     teacher = await get_teacher(user["sub"])
-    evals = await EvaluationResult.find(EvaluationResult.paper_id == ObjectId(data.paper_id)).to_list()
+    target_paper_id = ObjectId(data.paper_id)
+    evals = await EvaluationResult.find(EvaluationResult.paper_id == target_paper_id).to_list()
+    if not evals:
+        single_eval = await EvaluationResult.get(target_paper_id)
+        if single_eval and single_eval.paper_id:
+            target_paper_id = single_eval.paper_id
+            evals = await EvaluationResult.find(EvaluationResult.paper_id == target_paper_id).to_list()
+        elif single_eval:
+            evals = [single_eval]
     if not evals:
         raise HTTPException(status_code=404, detail="No evaluations found to regrade.")
         
-    questions = await Question.find(Question.paper_id == ObjectId(data.paper_id)).to_list()
+    questions = await Question.find(Question.paper_id == target_paper_id).to_list()
     
     regraded_count = 0
     for e in evals:
@@ -711,6 +776,7 @@ async def regrade_batch(
                 grading_mode=data.grading_level,
                 reference_notes_text=getattr(q, "reference_notes_text", None),
                 acceptable_variations=getattr(q, "acceptable_variations", None),
+                question_text=getattr(q, "question_text", ""),
             )
             
             similarity_scores[q_id_str] = sim
@@ -887,7 +953,6 @@ async def list_classes(user: dict = Depends(require_role(["teacher", "admin"])))
         teacher = await get_teacher(user["sub"])
         classes = await Classroom.find({"teacher_id": teacher.id}).to_list()
         teacher_name_map = {str(teacher.id): teacher.name}
-        
     return [
         {
             "id": str(c.id),
@@ -912,6 +977,7 @@ async def create_class(data: ClassroomCreate, user: dict = Depends(require_role(
     else:
         teacher = await get_teacher(user["sub"])
         teacher_id = teacher.id
+    logger.info(f"Creating class '{data.class_name}' for teacher {teacher_id}")
         
     c = Classroom(
         class_name=data.class_name,
@@ -930,13 +996,19 @@ async def get_class_roster(class_name: str, user: dict = Depends(require_role(["
         
     if user["role"] == "teacher":
         teacher = await get_teacher(user["sub"])
-        if classroom.teacher_id != teacher.id:
+        logger.info(f"Fetching roster for class '{class_name}' by teacher {teacher.id}")
+    else:
+        # admin or other role
+        teacher = await get_teacher(user["sub"])
+        logger.info(f"Fetching roster for class '{class_name}' by admin {user['sub']}")
+    if classroom.teacher_id != teacher.id:
             raise HTTPException(status_code=403, detail="Not authorized to access this class roster")
             
     students = await Student.find({"class_id": class_name}).to_list()
     
     roster = []
     for s in students:
+        status = "active"
         u = await User.get(s.user_id)
         if u and not u.is_active:
             status = "inactive"
@@ -971,7 +1043,12 @@ async def add_student_to_roster(
         
     if user["role"] == "teacher":
         teacher = await get_teacher(user["sub"])
-        if classroom.teacher_id != teacher.id:
+        logger.info(f"Fetching roster for class '{class_name}' by teacher {teacher.id}")
+    else:
+        # admin or other role
+        teacher = await get_teacher(user["sub"])
+        logger.info(f"Fetching roster for class '{class_name}' by admin {user['sub']}")
+    if classroom.teacher_id != teacher.id:
             raise HTTPException(status_code=403, detail="Not authorized to manage this class")
             
     student_id = f"{class_name}_{data.roll_number}".replace(" ", "_")
@@ -980,7 +1057,7 @@ async def add_student_to_roster(
     if existing_stu:
         raise HTTPException(status_code=400, detail="Student with this roll number already exists in this class")
         
-    temp_password = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(8))
+    temp_password = f"{data.name.strip().replace(' ', '').lower()}@123"
     
     user_email = data.email if data.email else f"{student_id}@student.ai-eval.local"
     
@@ -1029,7 +1106,12 @@ async def bulk_add_students_to_roster(
         
     if user["role"] == "teacher":
         teacher = await get_teacher(user["sub"])
-        if classroom.teacher_id != teacher.id:
+        logger.info(f"Fetching roster for class '{class_name}' by teacher {teacher.id}")
+    else:
+        # admin or other role
+        teacher = await get_teacher(user["sub"])
+        logger.info(f"Fetching roster for class '{class_name}' by admin {user['sub']}")
+    if classroom.teacher_id != teacher.id:
             raise HTTPException(status_code=403, detail="Not authorized to manage this class")
             
     content = await file.read()
@@ -1074,7 +1156,7 @@ async def bulk_add_students_to_roster(
                 rows_errors.append(f"Row {idx+2}: Username/Email already exists.")
                 continue
                 
-            temp_password = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(8))
+            temp_password = f"{name.strip().replace(' ', '').lower()}@123"
             
             u_obj = User(
                 name=name,
@@ -1181,7 +1263,7 @@ async def reset_student_password(
         if classroom.teacher_id != teacher.id:
             raise HTTPException(status_code=403, detail="Not authorized to reset password for this student")
             
-    temp_password = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(8))
+    temp_password = f"{student.name.strip().replace(' ', '').lower()}@123"
     
     u = await User.get(student.user_id)
     if not u:
@@ -1249,7 +1331,12 @@ async def export_roster_pdf(
         
     if user["role"] == "teacher":
         teacher = await get_teacher(user["sub"])
-        if classroom.teacher_id != teacher.id:
+        logger.info(f"Fetching roster for class '{class_name}' by teacher {teacher.id}")
+    else:
+        # admin or other role
+        teacher = await get_teacher(user["sub"])
+        logger.info(f"Fetching roster for class '{class_name}' by admin {user['sub']}")
+    if classroom.teacher_id != teacher.id:
             raise HTTPException(status_code=403, detail="Not authorized to manage this class")
             
     pdf_content = await ExportService.generate_roster_pdf(class_name)
@@ -2487,7 +2574,7 @@ async def generate_rubric_criteria(
         try:
             genai.configure(api_key=settings.GEMINI_API_KEY)
             async def _call_gemini():
-                model = genai.GenerativeModel('gemini-2.5-flash')
+                model = genai.GenerativeModel('gemini-3.6-flash')
                 response = await model.generate_content_async(prompt)
                 return response.text.strip()
             content = await asyncio.wait_for(_call_gemini(), timeout=12.0)
@@ -2637,3 +2724,51 @@ async def ingest_hardware_scanner(
         "filename": file.filename,
         "queued_for_ai_evaluation": True
     }
+
+# ---------------------------------------------------------------
+# Added endpoint: generate-feedback
+# ---------------------------------------------------------------
+from fastapi import APIRouter, Depends, HTTPException, Body
+from pydantic import BaseModel, Field
+from app.services.ai_provider_service import AIProviderService
+from app.core.security import require_role
+
+# Reusing existing router (already defined earlier)
+settings = get_settings()
+
+class FeedbackRequest(BaseModel):
+    student_answer: str = Field(..., description="Student's answer")
+    reference_answer: str = Field(..., description="Reference answer")
+    max_marks: float = Field(..., ge=0, description="Maximum possible marks")
+    marks_obtained: float = Field(..., ge=0, description="Marks awarded")
+    mode: str = Field(..., description="grading mode (strict/medium/lenient)")
+
+class FeedbackResponse(BaseModel):
+    feedback: str
+    suggestions: list[str]
+    provider_used: str
+
+@router.post(
+    "/generate-feedback",
+    response_model=FeedbackResponse,
+    dependencies=[Depends(require_role(["teacher"]))],
+)
+async def generate_feedback(payload: FeedbackRequest = Body(...)):
+    """Generate AI feedback for a single answer using the provider fallback chain."""
+    feedback, suggestions, provider = await AIProviderService.generate_feedback_with_fallback(
+        student_answer=payload.student_answer,
+        reference_answer=payload.reference_answer,
+        max_marks=payload.max_marks,
+        marks_obtained=payload.marks_obtained,
+        mode=payload.mode,
+    )
+    if not feedback:
+        raise HTTPException(
+            status_code=400,
+            detail="Failed to generate feedback – check payload or provider keys."
+        )
+    return FeedbackResponse(
+        feedback=feedback,
+        suggestions=suggestions,
+        provider_used=provider,
+    )

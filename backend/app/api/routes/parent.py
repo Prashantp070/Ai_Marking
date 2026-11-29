@@ -1,7 +1,7 @@
 """Parent router endpoints."""
 from fastapi import APIRouter, Depends, HTTPException
 from bson import ObjectId
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 from app.core.security import require_role
 from app.models.user import User
@@ -15,13 +15,15 @@ router = APIRouter(prefix="/parent", tags=["Parent Portal"])
 
 @router.get("/student-progress")
 async def get_linked_student_progress_details(
+    student_id: Optional[str] = None,
     current_user: dict = Depends(require_role(["parent"]))
 ):
     parent = await User.get(ObjectId(current_user["sub"]))
-    if not parent or not parent.linked_student_id:
+    if not parent or not parent.linked_student_ids:
         raise HTTPException(status_code=400, detail="No linked student profile found for this parent account.")
         
-    student = await Student.find_one({"student_id": parent.linked_student_id})
+    student_id_to_fetch = student_id if student_id and student_id in parent.linked_student_ids else parent.linked_student_ids[0]
+    student = await Student.find_one({"student_id": student_id_to_fetch})
     if not student:
         raise HTTPException(status_code=404, detail="Student profile not found.")
         
@@ -42,10 +44,19 @@ async def get_linked_student_progress_details(
             "submitted_at": sub.submitted_at
         })
         
+    # Get names for the switcher
+    linked_children = []
+    for sid in parent.linked_student_ids:
+        s = await Student.find_one({"student_id": sid})
+        if s:
+            linked_children.append({"student_id": sid, "name": s.name})
+            
     return {
         "student_name": student.name,
         "roll_number": student.roll_number,
         "class_id": student.class_id,
+        "student_id": student.student_id,
+        "linked_children": linked_children,
         "digest_day_of_week": getattr(parent, "digest_day_of_week", "Sunday"),
         "warning_threshold": getattr(parent, "warning_threshold", 50.0),
         "results": [
@@ -117,8 +128,9 @@ async def verify_parent_student_linkage_otp(
         raise HTTPException(status_code=404, detail="Parent profile not found")
         
     if body.otp == "654321": # Simulated validation linkage OTP
-        parent.linked_student_id = body.student_id
-        await parent.save()
+        if body.student_id not in parent.linked_student_ids:
+            parent.linked_student_ids.append(body.student_id)
+            await parent.save()
         return {"message": "Student successfully linked to parent profile.", "linked": True}
     raise HTTPException(status_code=400, detail="Invalid linkage verification OTP code")
 

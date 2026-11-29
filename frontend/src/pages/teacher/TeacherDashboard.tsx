@@ -274,9 +274,17 @@ export default function TeacherDashboard() {
       const peerReviewsRes = await api.get('/api/teacher/peer-reviews/moderate')
       setPeerReviews(peerReviewsRes.data || [])
       
-      const evals = mockDb.evaluations.slice(0, 5)
-      setRecentEvaluations(evals)
-      setActivities(mockDb.activities.slice(0, 5))
+      // Instead of mockDb, we will load recent sheets if available
+      try {
+        const recentRes = await api.get('/api/teacher/results')
+        if (recentRes.data) {
+          setRecentEvaluations(recentRes.data.slice(0, 5))
+        }
+      } catch (e) {
+        setRecentEvaluations([])
+      }
+      // Since activities are not tracked in backend, we can clear them or keep a static empty list
+      setActivities([])
     } catch (err) {
       console.error(err)
       const mockStats = mockDb.getDashboardStats()

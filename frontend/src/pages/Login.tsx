@@ -19,7 +19,7 @@ export default function Login() {
     setLoading(true)
     try {
       await login(email, password, role)
-      const target = role === 'admin' ? '/admin' : role === 'student' ? '/student' : '/teacher'
+      const target = role === 'admin' ? '/admin' : role === 'student' ? '/student' : role === 'parent' ? '/parent' : '/teacher'
       navigate(target)
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Login failed')
@@ -111,6 +111,7 @@ export default function Login() {
               <option value="admin">Admin</option>
               <option value="teacher">Teacher</option>
               <option value="student">Student</option>
+              <option value="parent">Parent</option>
             </select>
           </motion.div>
 
@@ -160,7 +161,8 @@ export default function Login() {
         >
           Demo Admin: admin@demo.edu / Admin@123<br />
           Demo Teacher: teacher@demo.edu / Teacher@123<br />
-          Demo Student: student@demo.edu / Student@123
+          Demo Student: student@demo.edu / Student@123<br />
+          Demo Parent: parent@demo.edu / Parent@123
         </motion.p>
       </div>
     </div>

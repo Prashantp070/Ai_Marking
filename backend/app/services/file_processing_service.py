@@ -50,9 +50,69 @@ class FileProcessingService:
             return image_path
 
     @staticmethod
+    def _gemini_vision_ocr(image: Image.Image) -> str:
+        """Use Gemini Vision REST API to transcribe printed/handwritten text from an image."""
+        api_key = getattr(settings, "GEMINI_API_KEY", None)
+        if not api_key:
+            return ""
+
+        import base64
+        import io
+        import json
+        import urllib.request
+
+        buf = io.BytesIO()
+        image.convert("RGB").save(buf, format="JPEG", quality=90)
+        b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        payload = json.dumps({
+            "contents": [{
+                "parts": [
+                    {
+                        "text": (
+                            "Accurately transcribe all text in this student answer sheet image verbatim. "
+                            "Preserve question numbers like Q1., Q2., ..., Q10. and subparts like (a), (b), (c), (d) "
+                            "each on their own line. Do not summarize or add commentary."
+                        )
+                    },
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                ]
+            }]
+        }).encode("utf-8")
+
+        for model in ("gemini-3.1-flash-lite-preview", "gemini-flash-latest"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
+                if text:
+                    return text
+            except Exception as e:
+                logger.warning(f"Gemini Vision OCR ({model}) failed: {e}")
+        return ""
+
+    @staticmethod
     def extract_text_from_pdf(file_path: str) -> str:
-        """Extract text from a PDF file using PyPDF2."""
+        """Extract text from a PDF file. Tries pdfplumber, PyPDF2, then Gemini Vision / Tesseract OCR."""
         text = ""
+
+        # 1. Try pdfplumber (best for digital + semi-scanned PDFs)
+        try:
+            import pdfplumber
+            with pdfplumber.open(file_path) as pdf:
+                for page in pdf.pages:
+                    page_text = page.extract_text()
+                    if page_text:
+                        text += page_text + "\n"
+            if text.strip():
+                return text.strip()
+        except Exception as e:
+            logger.warning(f"pdfplumber extraction failed: {e}")
+
+        # 2. Fallback: PyPDF2
         try:
             import PyPDF2
             with open(file_path, "rb") as f:
@@ -61,47 +121,49 @@ class FileProcessingService:
                     page_text = reader.pages[page_num].extract_text()
                     if page_text:
                         text += page_text + "\n"
+            if text.strip():
+                return text.strip()
         except Exception as e:
-            logger.warning(f"PyPDF2 extraction failed, trying pypdf: {e}")
-            try:
-                import pypdf
-                with open(file_path, "rb") as f:
-                    reader = pypdf.PdfReader(f)
-                    for page in reader.pages:
-                        page_text = page.extract_text()
-                        if page_text:
-                            text += page_text + "\n"
-            except Exception as ex:
-                logger.error(f"PDF extraction failed completely: {ex}")
+            logger.warning(f"PyPDF2 extraction failed: {e}")
+
+        # 3. Fallback: OCR each page via Gemini Vision first, then pytesseract
+        try:
+            import pytesseract
+            from pdf2image import convert_from_path
+            pages = convert_from_path(file_path, dpi=250)
+            for page_img in pages:
+                page_text = FileProcessingService._gemini_vision_ocr(page_img)
+                if not page_text:
+                    gray = page_img.convert("L")
+                    gray = ImageEnhance.Contrast(gray).enhance(2.0)
+                    page_text = pytesseract.image_to_string(gray)
+                if page_text:
+                    text += page_text + "\n"
+        except Exception as e:
+            logger.error(f"OCR PDF extraction failed: {e}")
+
         return text.strip()
 
     @staticmethod
     async def extract_text_from_image(image_path: str) -> str:
-        """Extract text from an image using pytesseract with a Gemini Vision fallback."""
+        """Extract text from an image using Gemini Vision with a pytesseract fallback."""
         text = ""
-        # 1. Try PyTesseract OCR
         try:
-            import pytesseract
-            # Run on processed image
-            processed_path = FileProcessingService.preprocess_image(image_path)
-            with Image.open(processed_path) as img:
-                text = pytesseract.image_to_string(img)
-            
-            # Clean up processed image
-            if processed_path != image_path and os.path.exists(processed_path):
-                os.remove(processed_path)
+            with Image.open(image_path) as img:
+                text = FileProcessingService._gemini_vision_ocr(img)
         except Exception as e:
-            logger.warning(f"PyTesseract OCR failed: {e}. Falling back to Gemini Vision OCR...")
+            logger.warning(f"Gemini Vision OCR failed: {e}")
 
-        # 2. Fallback to Gemini Vision if PyTesseract is empty or failed
-        if not text.strip() and settings.GEMINI_API_KEY:
+        if not text.strip():
             try:
-                from app.utils.pdf_extractor import extract_text_with_ai
-                with Image.open(image_path) as img:
-                    rgb_im = img.convert("RGB")
-                    text = await extract_text_with_ai(rgb_im)
+                import pytesseract
+                processed_path = FileProcessingService.preprocess_image(image_path)
+                with Image.open(processed_path) as img:
+                    text = pytesseract.image_to_string(img)
+                if processed_path != image_path and os.path.exists(processed_path):
+                    os.remove(processed_path)
             except Exception as e:
-                logger.error(f"Gemini Vision fallback OCR failed: {e}")
+                logger.warning(f"PyTesseract OCR failed: {e}")
 
         return text.strip()
 

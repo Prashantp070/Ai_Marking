@@ -8,8 +8,9 @@ from typing import Any, Optional, List, Dict
 class QuestionPaper(Document):
     created_by: Any  # ObjectId reference to Teacher
     subject: str
+    class_name: Optional[str] = None
     exam_name: str
-    pdf_path: Optional[str] = None
+    extracted_text: Optional[str] = None
     parent_visible: bool = True
     exam_date: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)

@@ -24,6 +24,12 @@ RUN pip install --no-cache-dir --default-timeout=1000 torch --index-url https://
 COPY requirements.txt .
 RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
+# Install poppler-utils for pdf2image OCR on scanned PDFs
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    poppler-utils \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy application files
 COPY . .
 

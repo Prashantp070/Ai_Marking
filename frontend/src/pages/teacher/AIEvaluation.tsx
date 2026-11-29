@@ -171,12 +171,13 @@ export default function AIEvaluation() {
                 <select
                   value={selectedPaper}
                   onChange={(e) => setSelectedPaper(e.target.value)}
-                  className="input-field text-xs"
+                  className="input-field text-sm w-full max-w-md"
                   disabled={running}
                 >
+                  <option value="">-- Choose Blueprint --</option>
                   {papers.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.exam_name} ({p.subject})
+                      {p.exam_name} ({p.subject}){p.class_name ? ` - ${p.class_name}` : ''}
                     </option>
                   ))}
                 </select>

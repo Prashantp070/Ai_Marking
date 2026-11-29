@@ -22,6 +22,7 @@ interface QuestionPaper {
   id: string
   subject: string
   exam_name: string
+  class_name?: string
   total_marks: number
 }
 
@@ -39,7 +40,11 @@ export default function AnswerSheets() {
   
   const [papers, setPapers] = useState<QuestionPaper[]>([])
   const [sheets, setSheets] = useState<EvaluationResult[]>([])
+  const [selectedClass, setSelectedClass] = useState<string>('')
+  const [selectedSubject, setSelectedSubject] = useState<string>('')
   const [selectedPaper, setSelectedPaper] = useState<string | null>(paperId || null)
+  
+  const [mappings, setMappings] = useState<Record<string, string>>({})
   
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
@@ -118,6 +123,7 @@ export default function AnswerSheets() {
 
       const fd = new FormData()
       fd.append('question_paper_id', selectedPaper)
+      fd.append('mappings', JSON.stringify(mappings))
       files.forEach((f) => fd.append('files', f))
       
       await api.post('/api/teacher/upload-answer-sheets', fd)
@@ -159,6 +165,14 @@ export default function AnswerSheets() {
       )
       if (f.length > 0) {
         setFiles(prev => [...prev, ...f])
+        
+        // Auto-guess student ID from filename for newly added files
+        const newMappings = { ...mappings }
+        f.forEach(file => {
+          const match = file.name.match(/(STU\d+)/i)
+          if (match) newMappings[file.name] = match[1].toUpperCase()
+        })
+        setMappings(newMappings)
       } else {
         alert('Please drop valid PDF, JPG, PNG, or ZIP files.')
       }
@@ -181,21 +195,57 @@ export default function AnswerSheets() {
         </p>
       </div>
 
-      {/* PAPER SELECTOR DROPDOWN */}
-      <GlassCard className="border border-white/[0.06] bg-brand-surface/40 p-5 rounded-2xl">
-        <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Select Target Exam Blueprint</label>
-        <select
-          value={selectedPaper ?? ''}
-          onChange={(e) => setSelectedPaper(e.target.value ? e.target.value : null)}
-          className="input-field text-sm max-w-md"
-        >
-          <option value="">-- Choose Blueprint --</option>
-          {papers.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.exam_name} ({p.subject})
-            </option>
-          ))}
-        </select>
+      {/* PAPER SELECTOR DROPDOWNS */}
+      <GlassCard className="border border-white/[0.06] bg-brand-surface/40 p-5 rounded-2xl grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div>
+          <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Class / Grade</label>
+          <select
+            value={selectedClass}
+            onChange={(e) => {
+              setSelectedClass(e.target.value)
+              setSelectedPaper(null)
+            }}
+            className="input-field text-sm w-full"
+          >
+            <option value="">-- Any Class --</option>
+            {Array.from(new Set(papers.map(p => p.class_name).filter(Boolean))).map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Subject</label>
+          <select
+            value={selectedSubject}
+            onChange={(e) => {
+              setSelectedSubject(e.target.value)
+              setSelectedPaper(null)
+            }}
+            className="input-field text-sm w-full"
+          >
+            <option value="">-- Any Subject --</option>
+            {Array.from(new Set(papers.filter(p => !selectedClass || p.class_name === selectedClass).map(p => p.subject))).map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-sand-400 uppercase tracking-wider mb-2">Target Exam Blueprint</label>
+          <select
+            value={selectedPaper ?? ''}
+            onChange={(e) => setSelectedPaper(e.target.value ? e.target.value : null)}
+            className="input-field text-sm w-full"
+          >
+            <option value="">-- Choose Blueprint --</option>
+            {papers
+              .filter(p => (!selectedClass || p.class_name === selectedClass) && (!selectedSubject || p.subject === selectedSubject))
+              .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.exam_name}
+              </option>
+            ))}
+          </select>
+        </div>
       </GlassCard>
 
       {selectedPaper && (
@@ -269,7 +319,7 @@ export default function AnswerSheets() {
                           key={i}
                           className="flex items-center justify-between p-2.5 rounded-xl bg-[#111827]/40 border border-white/[0.04]"
                         >
-                          <div className="flex items-center gap-3 truncate">
+                          <div className="flex items-center gap-3 w-1/2 min-w-0">
                             {isZip ? (
                               <Archive size={16} className="text-amber-400 flex-shrink-0" />
                             ) : (
@@ -277,10 +327,24 @@ export default function AnswerSheets() {
                             )}
                             <span className="text-xs text-sand-300 truncate font-mono">{f.name}</span>
                           </div>
+                          
+                          <div className="flex items-center gap-2 flex-grow mx-2">
+                            <span className="text-[10px] text-sand-500 uppercase font-semibold">Map ID:</span>
+                            <input
+                              type="text"
+                              value={mappings[f.name] || ''}
+                              onChange={(e) => setMappings({ ...mappings, [f.name]: e.target.value })}
+                              placeholder="e.g. STU001"
+                              className="input-field text-xs py-1 px-2 h-7 w-full max-w-[120px]"
+                              disabled={uploading}
+                            />
+                            {mappings[f.name] ? <CheckCircle size={14} className="text-emerald-400 flex-shrink-0" /> : <AlertCircle size={14} className="text-red-400 flex-shrink-0" />}
+                          </div>
+
                           <button
                             onClick={() => removeFile(i)}
                             disabled={uploading}
-                            className="p-1 rounded text-sand-500 hover:text-red-400 hover:bg-white/[0.05]"
+                            className="p-1 rounded text-sand-500 hover:text-red-400 hover:bg-white/[0.05] flex-shrink-0"
                             data-cursor="hover"
                           >
                             <X size={14} />

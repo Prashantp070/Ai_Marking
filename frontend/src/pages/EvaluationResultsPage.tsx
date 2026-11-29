@@ -385,7 +385,7 @@ export default function EvaluationResultsPage() {
     setRegrading(true)
     try {
       const res = await api.post('/api/teacher/evaluation-reports/regrade', {
-        paper_id: evalResult.exam_id || id,
+        paper_id: (evalResult as any).paper_id || evalResult.exam_id || id,
         grading_level: selectedStrictness
       })
       alert(res.data.message)

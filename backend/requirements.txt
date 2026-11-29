@@ -2,10 +2,10 @@
 fastapi
 uvicorn[standard]
 
-# Database - MongoDB
-motor
-beanie
-pymongo
+# Database - MongoDB (pinned compatible trio)
+pymongo==4.7.3
+motor==3.3.2
+beanie==1.26.0
 
 # Authentication
 python-jose[cryptography]
@@ -20,10 +20,10 @@ email-validator
 
 # AI & ML
 openai
-google-generativeai
 sentence-transformers
 PyPDF2
 Pillow
+pdfplumber
 
 # Email
 aiosmtplib
@@ -36,8 +36,12 @@ python-magic; sys_platform != 'win32'
 groq
 sentry-sdk
 locust
-celery
+celery[redis]
 redis
 
-uvicorn[standard]
+# Additional utilities
 openpyxl
+pytesseract
+pdf2image
+reportlab
+nest_asyncio

@@ -4,7 +4,7 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, List, Dict
+from typing import List, Dict
 
 from ..core.celery_app import celery
 from ..database import init_db
@@ -14,7 +14,7 @@ from ..models.question_paper import Question, QuestionPaper
 from ..utils.file_utils import get_student_name_from_filename
 from ..services.file_processing_service import FileProcessingService
 from ..services.ai_evaluation_service import AIEvaluationService, calculate_grade
-from ..services.student_answer_parser import extract_student_answers
+from ..services.student_answer_parser import map_answers_to_questions_smart
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,6 @@ def run_async(coro):
         asyncio.set_event_loop(loop)
     
     if loop.is_running():
-        # Running inside another loop (e.g. tests or custom server)
         import nest_asyncio
         nest_asyncio.apply()
         return loop.run_until_complete(coro)
@@ -44,7 +43,6 @@ def process_answer_sheet_batch_task(self, batch_id: str, files_data: List[Dict[s
         run_async(_process_batch_async(batch_id, files_data, exam_id, grading_level))
     except Exception as e:
         logger.error(f"Error processing batch {batch_id}: {e}")
-        # Update batch database status to failed
         run_async(_mark_batch_failed(batch_id, str(e)))
         raise self.retry(exc=e, countdown=10)
 
@@ -84,15 +82,14 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
         raise ValueError(f"No questions found for exam paper {exam_id}.")
 
     evaluations_created = []
+    lock = asyncio.Lock()
 
-    for file_info in files_data:
+    async def _process_file(file_info: Dict[str, str]):
         local_path = file_info["local_path"]
         filename = file_info["filename"]
         student_name = file_info.get("student_name") or get_student_name_from_filename(filename)
         student_roll = file_info.get("student_roll")
-
         try:
-            # 1. OCR / Text Extraction
             logger.info(f"Extracting text from {filename}...")
             extracted_text = ""
             ext = Path(local_path).suffix.lower()
@@ -104,24 +101,24 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
             if not extracted_text.strip():
                 raise ValueError("Extracted text is empty or file could not be read.")
 
-            # 2. Evaluation & Grading
+            async with lock:
+                batch.ocr_completed_count += 1
+                await batch.save()
+
             logger.info(f"Evaluating student {student_name}...")
-            parsed_answers = extract_student_answers(extracted_text)
+            parsed_answers = await map_answers_to_questions_smart(extracted_text, questions)
             similarity_scores = {}
             marks_obtained = {}
             question_feedbacks = {}
             total_obtained = 0.0
             total_possible = sum(q.marks for q in questions)
             filtered_answers = {}
-            
             flagged = False
             confidence_levels = []
 
             for idx, q in enumerate(questions):
                 q_idx_str = str(idx + 1)
-                # Fallback to empty if student did not answer this specific question index
                 s_ans = parsed_answers.get(q_idx_str, "")
-
                 sim, q_mark, feedback, suggestions, metadata = await AIEvaluationService.evaluate_answer(
                     s_ans,
                     q.reference_answer or "",
@@ -129,15 +126,14 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
                     grading_mode=grading_level,
                     reference_notes_text=getattr(q, "reference_notes_text", None),
                     acceptable_variations=getattr(q, "acceptable_variations", None),
+                    question_text=getattr(q, "question_text", ""),
                 )
-
                 q_id_str = str(q.id)
                 similarity_scores[q_id_str] = sim
                 marks_obtained[q_id_str] = q_mark
                 question_feedbacks[q_id_str] = f"Feedback: {feedback}\nSuggestions: {', '.join(suggestions)}"
                 total_obtained += q_mark
                 filtered_answers[q_id_str] = s_ans
-
                 q_conf = metadata.get("confidence_level", "high")
                 confidence_levels.append(q_conf)
                 if metadata.get("flagged_for_review", False):
@@ -145,15 +141,12 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
 
             percentage = (total_obtained / total_possible * 100.0) if total_possible > 0 else 0.0
             grade = calculate_grade(percentage)
-
+            overall_confidence = "high"
             if "low" in confidence_levels:
                 overall_confidence = "low"
             elif "medium" in confidence_levels:
                 overall_confidence = "medium"
-            else:
-                overall_confidence = "high"
 
-            # Store the evaluation result document
             evaluation = EvaluationResult(
                 student_name=student_name,
                 student_roll=student_roll,
@@ -170,26 +163,27 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
                 flagged_for_review=flagged,
                 status="completed",
                 question_feedbacks=question_feedbacks,
-                confidence_level=overall_confidence
+                confidence_level=overall_confidence,
             )
             await evaluation.insert()
             evaluations_created.append(evaluation)
 
-            batch.processed_count += 1
-            batch.in_progress_count -= 1
-            await batch.save()
-
+            async with lock:
+                batch.processed_count += 1
+                batch.in_progress_count -= 1
+                await batch.save()
         except Exception as e:
             logger.error(f"Error processing sheet {filename}: {e}")
-            batch.failed_count += 1
-            batch.in_progress_count -= 1
-            await batch.save()
+            async with lock:
+                batch.failed_count += 1
+                batch.in_progress_count -= 1
+                await batch.save()
 
-    # 3. Plagiarism Check (Peer-to-Peer comparison)
+    await asyncio.gather(*[_process_file(fi) for fi in files_data])
+
     if evaluations_created:
         batch.current_step = "plagiarism"
         await batch.save()
-
         from app.services.plagiarism_detection_service import PlagiarismDetectionService
         for eval_res in evaluations_created:
             try:
@@ -204,14 +198,12 @@ async def _process_batch_async(batch_id: str, files_data: List[Dict[str, str]], 
             except Exception as pe:
                 logger.error(f"Plagiarism check failed for evaluation {eval_res.id}: {pe}")
 
-    # Mark batch completed
     batch.status = "completed"
     batch.current_step = "completed"
     batch.updated_at = datetime.utcnow()
     await batch.save()
     logger.info(f"Celery batch task completed: batch_id={batch_id}")
 
-    # Cleanup temporary local files
     for file_info in files_data:
         local_path = file_info["local_path"]
         if os.path.exists(local_path):

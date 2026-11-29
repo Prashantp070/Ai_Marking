@@ -16,16 +16,12 @@ ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".zip"}
 def get_student_name_from_filename(filename: str) -> str:
     """
     Extract student name from filename.
-    Examples: CS101_Aman.pdf -> Aman, Math_John_Doe.pdf -> John Doe
+    Examples: CS101_Aman.pdf -> CS101 Aman, student 1.pdf -> Student 1
     """
     name = Path(filename).stem
-    # Remove common prefixes (subject codes, roll numbers)
-    parts = re.split(r"[_\-\s]+", name)
-    # Filter out numeric parts and short codes
-    name_parts = [p for p in parts if not p.isdigit() and len(p) > 1]
-    if name_parts:
-        return " ".join(name_parts[:3])  # Max 3 parts for name
-    return name.replace("_", " ").replace("-", " ")
+    cleaned_name = name.replace("_", " ").replace("-", " ")
+    words = cleaned_name.split()
+    return " ".join(w.capitalize() for w in words)
 
 
 def sanitize_filename(filename: str) -> str:

@@ -77,6 +77,17 @@ async def seed():
         await student.insert()
         print("Created student user: student@demo.edu / Student@123")
 
+    if not await User.find_one({"email": "parent@demo.edu"}):
+        parent_user = User(
+            name="Demo Parent",
+            email="parent@demo.edu",
+            password=get_password_hash("Parent@123"),
+            role="parent",
+            institution_id=str(institution.id) if "institution" in locals() else None,
+        )
+        await parent_user.insert()
+        print("Created parent user: parent@demo.edu / Parent@123")
+
     if await EvaluationSettings.count() == 0:
         for mode, threshold in [("lenient", 0.6), ("medium", 0.75), ("strict", 0.9)]:
             await EvaluationSettings(
